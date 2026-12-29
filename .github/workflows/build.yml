@@ -1,0 +1,51 @@
+name: Compiler Flagrant
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: 4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Godot
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/$V-stable
+          curl -fsSL -o g.zip $B/Godot_v$V-stable_linux.x86_64.zip && unzip -q g.zip -d /tmp/g
+          curl -fsSL -o t.tpz $B/Godot_v$V-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/$V.stable
+          unzip -qjo t.tpz 'templates/windows_release_x86_64.exe' 'templates/windows_debug_x86_64.exe' 'templates/version.txt' -d ~/.local/share/godot/export_templates/$V.stable
+          rm g.zip t.tpz
+          mv /tmp/g/Godot_v$V-stable_linux.x86_64 /tmp/godot
+      - name: Déballer les modèles, textures et sons
+        run: |
+          for z in paquets/*.zip; do unzip -qo "$z"; done
+          ls models assets
+      - name: Importer et vérifier
+        run: |
+          timeout 300 /tmp/godot --headless --path . --import || true
+          MAP=relais timeout 600 /tmp/godot --headless --path . -- --selftest > test.log 2>&1
+          grep TEST test.log
+          timeout 300 /tmp/godot --headless --fixed-fps 60 --path . -- --jumptest >> test.log 2>&1
+          grep -E "SAUT|GLISS" test.log
+          if grep -A2 "SCRIPT ERROR" test.log; then exit 1; fi
+      - name: Compiler
+        run: |
+          mkdir -p build
+          /tmp/godot --headless --path . --export-release Windows build/Flagrant.exe
+          test -s build/Flagrant.exe
+          cd build && zip -9 Flagrant-Windows.zip Flagrant.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flagrant-Windows
+          path: build/Flagrant.exe
+      - name: Publier la version
+        run: |
+          VER=$(grep config/version project.godot | cut -d'"' -f2)
+          gh release delete "v$VER" --yes --cleanup-tag || true
+          gh release create "v$VER" build/Flagrant-Windows.zip --title "Flagrant $VER" --notes-file CHANGELOG.md --target "$GITHUB_SHA"
